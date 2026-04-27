@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scorched Earth</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+  <main class="shell">
+    <section class="stage" aria-label="Blast Ridge game">
+      <canvas id="game" width="1280" height="720"></canvas>
+      <div class="hud top">
+        <div>
+          <span class="label">Turn</span>
+          <strong id="turnLabel">Player</strong>
+        </div>
+        <div>
+          <span class="label">Wind</span>
+          <strong id="windLabel">0</strong>
+        </div>
+        <div>
+          <span class="label">Round</span>
+          <strong id="roundLabel">1</strong>
+        </div>
+      </div>
+      <div id="toast" class="toast" hidden></div>
+    </section>
+
+    <section class="controls" aria-label="Artillery controls">
+      <div class="meter player">
+        <div class="meter-head">
+          <span id="playerName">You</span>
+          <strong id="playerHealth">100</strong>
+        </div>
+        <div class="bar"><span id="playerBar"></span></div>
+      </div>
+
+      <div class="control-grid">
+        <label>
+          <span>Angle</span>
+          <input id="angle" type="range" min="8" max="172" value="54">
+          <output id="angleOut">54 deg</output>
+        </label>
+        <label>
+          <span>Power</span>
+          <input id="power" type="range" min="20" max="100" value="62">
+          <output id="powerOut">62</output>
+        </label>
+        <button id="fire" type="button" class="fire">Fire</button>
+        <button id="newRound" type="button">New Terrain</button>
+      </div>
+
+      <div class="meter cpu">
+        <div class="meter-head">
+          <span id="cpuName">CPU</span>
+          <strong id="cpuHealth">100</strong>
+        </div>
+        <div class="bar"><span id="cpuBar"></span></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="game.js"></script>
+</body>
+
+</html>
