@@ -1,6 +1,110 @@
 const canvas = document.querySelector("#game");
 const ctx = canvas.getContext("2d");
 
+/* ── Sound Effects (Web Audio API) ────────────────────────────── */
+const SFX = (() => {
+  let audioCtx = null;
+
+  function getCtx() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  }
+
+  /** Short noise burst + low-frequency thump */
+  function fireSound() {
+    const ac = getCtx();
+    const t = ac.currentTime;
+
+    // Noise burst (cannon crack)
+    const bufLen = ac.sampleRate * 0.15;
+    const buf = ac.createBuffer(1, bufLen, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufLen, 3);
+    const noise = ac.createBufferSource();
+    noise.buffer = buf;
+    const noiseFilt = ac.createBiquadFilter();
+    noiseFilt.type = "bandpass";
+    noiseFilt.frequency.value = 800;
+    noiseFilt.Q.value = 0.8;
+    const noiseGain = ac.createGain();
+    noiseGain.gain.setValueAtTime(0.45, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    noise.connect(noiseFilt).connect(noiseGain).connect(ac.destination);
+    noise.start(t);
+    noise.stop(t + 0.15);
+
+    // Low thump
+    const osc = ac.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(160, t);
+    osc.frequency.exponentialRampToValueAtTime(50, t + 0.12);
+    const oscGain = ac.createGain();
+    oscGain.gain.setValueAtTime(0.5, t);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc.connect(oscGain).connect(ac.destination);
+    osc.start(t);
+    osc.stop(t + 0.18);
+  }
+
+  /** Larger noise + bass rumble for explosions */
+  function explodeSound() {
+    const ac = getCtx();
+    const t = ac.currentTime;
+
+    // Explosion noise
+    const bufLen = ac.sampleRate * 0.5;
+    const buf = ac.createBuffer(1, bufLen, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufLen, 2);
+    const noise = ac.createBufferSource();
+    noise.buffer = buf;
+    const filt = ac.createBiquadFilter();
+    filt.type = "lowpass";
+    filt.frequency.setValueAtTime(1200, t);
+    filt.frequency.exponentialRampToValueAtTime(120, t + 0.45);
+    const gain = ac.createGain();
+    gain.gain.setValueAtTime(0.6, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    noise.connect(filt).connect(gain).connect(ac.destination);
+    noise.start(t);
+    noise.stop(t + 0.55);
+
+    // Bass rumble
+    const osc = ac.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(90, t);
+    osc.frequency.exponentialRampToValueAtTime(25, t + 0.35);
+    const oscGain = ac.createGain();
+    oscGain.gain.setValueAtTime(0.55, t);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+    osc.connect(oscGain).connect(ac.destination);
+    osc.start(t);
+    osc.stop(t + 0.45);
+  }
+
+  /** Short ascending jingle for winning */
+  function winSound() {
+    const ac = getCtx();
+    const t = ac.currentTime;
+    const notes = [523, 659, 784, 1047]; // C5 E5 G5 C6
+    notes.forEach((freq, i) => {
+      const osc = ac.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.value = freq;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0, t + i * 0.12);
+      g.gain.linearRampToValueAtTime(0.3, t + i * 0.12 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.12 + 0.25);
+      osc.connect(g).connect(ac.destination);
+      osc.start(t + i * 0.12);
+      osc.stop(t + i * 0.12 + 0.3);
+    });
+  }
+
+  return { fire: fireSound, explode: explodeSound, win: winSound };
+})();
+
 const ui = {
   turnLabel: document.querySelector("#turnLabel"),
   windLabel: document.querySelector("#windLabel"),
@@ -12,6 +116,9 @@ const ui = {
   powerOut: document.querySelector("#powerOut"),
   fire: document.querySelector("#fire"),
   newRound: document.querySelector("#newRound"),
+  weaponSelect: document.querySelector("#weaponSelect"),
+  hudWeaponLabel: document.querySelector("#hudWeaponLabel"),
+  wallLabel: document.querySelector("#wallLabel"),
   playerHealth: document.querySelector("#playerHealth"),
   playerBar: document.querySelector("#playerBar"),
   cpuHealth: document.querySelector("#cpuHealth"),
@@ -24,10 +131,18 @@ const ground = new Uint16Array(W);
 const blastColors = ["#ffe04f", "#ff7a38", "#ff4f9f", "#9b5cff", "#00f0ff", "#3dffb5"];
 const tanks = [
   { name: "You", x: 140, y: 0, color: "#3dffb5", accent: "#00f0ff", health: 100, facing: 1, ai: false },
-  { name: "CPU", x: W - 150, y: 0, color: "#ff4f9f", accent: "#ffe04f", health: 100, facing: -1, ai: true },
+  { name: "CPU", x: W - 150, y: 0, color: "#ff4f9f", accent: "#ffe04f", health: 100, facing: -1, ai: true, weapon: "standard" },
 ];
 
-let projectile = null;
+const WEAPONS = {
+  standard: { id: "standard", name: "Standard", radius: 48, damage: 54, gravity: 0.115 },
+  heavy:    { id: "heavy",    name: "Heavy",    radius: 80, damage: 85, gravity: 0.2 },
+  dirt:     { id: "dirt",     name: "Dirt Bomb",radius: 60, damage: 15, gravity: 0.115, addsDirt: true },
+  bouncer:  { id: "bouncer",  name: "Bouncer",  radius: 35, damage: 40, gravity: 0.115, bounces: 1 },
+  cluster:  { id: "cluster",  name: "Cluster",  radius: 30, damage: 30, gravity: 0.115, clusters: 3 },
+};
+
+let projectiles = [];
 let particles = [];
 let stars = [];
 let current = 0;
@@ -36,6 +151,14 @@ let round = 1;
 let messageTimer = 0;
 let gameOver = false;
 let shotPath = [];
+
+const WALL_MODES = [
+  { id: "open",   label: "Open",   color: "rgba(0,0,0,0)" },
+  { id: "bounce", label: "Bounce", color: "#00f0ff" },
+  { id: "wrap",   label: "Wrap",   color: "#9b5cff" },
+  { id: "solid",  label: "Solid",  color: "#ff4f9f" },
+];
+let wallMode = WALL_MODES[0];
 
 function rand(min, max) {
   return min + Math.random() * (max - min);
@@ -92,16 +215,17 @@ function settleTank(tank) {
 
 function newGame(nextRound = true) {
   if (nextRound) round += 1;
-  projectile = null;
+  projectiles = [];
   particles = [];
   shotPath = [];
   gameOver = false;
   current = 0;
   wind = rand(-0.055, 0.055);
+  wallMode = WALL_MODES[Math.floor(rand(0, WALL_MODES.length))];
   makeStars();
   makeTerrain();
   placeTanks();
-  setToast("New ridge. Your shot.");
+  setToast(`${wallMode.label} walls. Your shot.`);
   syncUi();
 }
 
@@ -128,36 +252,49 @@ function barrelVector(tank) {
 
 function fire() {
   const tank = tanks[current];
-  if (gameOver || projectile || tank.health <= 0) return;
+  if (gameOver || projectiles.length > 0 || tank.health <= 0) return;
+
+  SFX.fire();
+
+  const weaponId = tank.ai ? tank.weapon : ui.weaponSelect.value;
+  const weapon = WEAPONS[weaponId];
 
   const v = barrelVector(tank);
   const speed = barrelPower(tank) * 0.22;
-  projectile = {
+  projectiles.push({
     x: tank.x + v.x * 24,
     y: tank.y - 10 + v.y * 24,
     vx: v.x * speed,
     vy: v.y * speed,
     owner: current,
-  };
+    weapon: weapon,
+    bouncesLeft: weapon.bounces || 0,
+    isFragment: false
+  });
   shotPath = [];
   syncUi();
 }
 
-function crater(cx, cy, radius) {
+function crater(cx, cy, radius, addsDirt = false) {
   const left = clamp(Math.floor(cx - radius), 0, W - 1);
   const right = clamp(Math.ceil(cx + radius), 0, W - 1);
   for (let x = left; x <= right; x += 1) {
     const dx = x - cx;
-    const depth = Math.sqrt(Math.max(0, radius * radius - dx * dx));
-    if (ground[x] < cy + depth) {
-      ground[x] = clamp(Math.round(cy + depth), 0, H + 80);
+    const height = Math.sqrt(Math.max(0, radius * radius - dx * dx));
+    if (addsDirt) {
+      ground[x] = clamp(Math.round(ground[x] - height), 0, H + 80);
+    } else {
+      if (ground[x] < cy + height) {
+        ground[x] = clamp(Math.round(cy + height), 0, H + 80);
+      }
     }
   }
 }
 
-function explode(x, y) {
-  projectile = null;
-  crater(x, y, 48);
+function explode(x, y, weapon) {
+  SFX.explode();
+  crater(x, y, weapon.radius, weapon.addsDirt);
+  
   for (let i = 0; i < 70; i += 1) {
     const angle = rand(0, Math.PI * 2);
     const speed = rand(1.2, 8);
@@ -173,33 +310,22 @@ function explode(x, y) {
 
   for (const tank of tanks) {
     const d = Math.hypot(tank.x - x, tank.y - y);
-    if (d < 94) {
-      const damage = Math.round((1 - d / 94) * 54);
+    const blastRadius = weapon.radius * 1.5;
+    if (d < blastRadius) {
+      const damage = Math.round((1 - d / blastRadius) * weapon.damage);
       tank.health = clamp(tank.health - damage, 0, 100);
     }
     settleTank(tank);
   }
-
-  const loser = tanks.find((tank) => tank.health <= 0);
-  if (loser) {
-    gameOver = true;
-    setToast(`${loser.ai ? "You win" : "CPU wins"} - press New Terrain`);
-  } else {
-    current = current === 0 ? 1 : 0;
-    wind = clamp(wind + rand(-0.018, 0.018), -0.075, 0.075);
-    if (tanks[current].ai) {
-      setToast("CPU lining up...");
-      setTimeout(cpuTurn, 850);
-    } else {
-      setToast("Your shot.");
-    }
-  }
-  syncUi();
 }
 
 function cpuTurn() {
-  if (gameOver || current !== 1 || projectile) return;
+  if (gameOver || current !== 1 || projectiles.length > 0) return;
   const cpu = tanks[1];
+  
+  const weaponIds = Object.keys(WEAPONS);
+  cpu.weapon = weaponIds[Math.floor(rand(0, weaponIds.length))];
+
   const target = tanks[0];
   const dx = target.x - cpu.x;
   const distance = Math.abs(dx);
@@ -221,12 +347,14 @@ function syncUi() {
   ui.powerOut.value = ui.power.value;
   ui.turnLabel.textContent = gameOver ? "Game Over" : tanks[current].name;
   ui.windLabel.textContent = `${wind >= 0 ? ">" : "<"} ${Math.abs(Math.round(wind * 1000))}`;
+  ui.hudWeaponLabel.textContent = tanks[current].ai ? WEAPONS[tanks[current].weapon]?.name : ui.weaponSelect.options[ui.weaponSelect.selectedIndex].text;
+  ui.wallLabel.textContent = wallMode.label;
   ui.roundLabel.textContent = round;
   ui.playerHealth.textContent = tanks[0].health;
   ui.cpuHealth.textContent = tanks[1].health;
   ui.playerBar.style.width = `${tanks[0].health}%`;
   ui.cpuBar.style.width = `${tanks[1].health}%`;
-  ui.fire.disabled = gameOver || current !== 0 || Boolean(projectile);
+  ui.fire.disabled = gameOver || current !== 0 || projectiles.length > 0;
 }
 
 function update() {
@@ -235,28 +363,94 @@ function update() {
     if (messageTimer === 0 && !gameOver) ui.toast.hidden = true;
   }
 
-  if (projectile) {
-    projectile.vx += wind;
-    projectile.vy += 0.115;
-    projectile.x += projectile.vx;
-    projectile.y += projectile.vy;
-    shotPath.push({ x: projectile.x, y: projectile.y });
-    if (shotPath.length > 90) shotPath.shift();
+  let newProjectiles = [];
+  let didExplode = false;
+
+  for (let i = 0; i < projectiles.length; i++) {
+    let p = projectiles[i];
+    p.vx += wind;
+    p.vy += p.weapon.gravity;
+    
+    // Cluster split logic
+    if (p.weapon.id === "cluster" && !p.isFragment && p.vy > 0) {
+      for (let c = 0; c < p.weapon.clusters; c++) {
+        newProjectiles.push({
+          ...p,
+          vx: p.vx + rand(-2.5, 2.5),
+          vy: p.vy + rand(-1.5, 1.5),
+          isFragment: true,
+          weapon: { ...p.weapon, radius: 30, damage: 20 }
+        });
+      }
+      continue;
+    }
+
+    p.x += p.vx;
+    p.y += p.vy;
+    if (!p.isFragment) {
+      shotPath.push({ x: p.x, y: p.y });
+      if (shotPath.length > 90) shotPath.shift();
+    }
 
     const hitTank = tanks.find((tank, index) => {
-      if (index === projectile.owner) return false;
-      return Math.abs(projectile.x - tank.x) < 17 && Math.abs(projectile.y - tank.y) < 18;
+      if (index === p.owner) return false;
+      return Math.abs(p.x - tank.x) < 17 && Math.abs(p.y - tank.y) < 18;
     });
 
-    if (
-      hitTank ||
-      projectile.x < -60 ||
-      projectile.x > W + 60 ||
-      projectile.y > H + 80 ||
-      projectile.y >= terrainAt(projectile.x)
-    ) {
-      explode(clamp(projectile.x, 0, W - 1), clamp(projectile.y, 0, H - 1));
+    let hitWall = false;
+    if (wallMode.id === "bounce") {
+      if (p.x <= 0)     { p.x = 0;     p.vx = Math.abs(p.vx) * 0.85; }
+      if (p.x >= W - 1) { p.x = W - 1; p.vx = -Math.abs(p.vx) * 0.85; }
+    } else if (wallMode.id === "wrap") {
+      if (p.x < 0)     p.x += W;
+      if (p.x >= W)    p.x -= W;
+    } else if (wallMode.id === "solid") {
+      if (p.x <= 0 || p.x >= W - 1) hitWall = true;
+    } else {
+      if (p.x < -60 || p.x > W + 60) hitWall = true;
     }
+
+    const hitGround = p.y >= terrainAt(p.x);
+    const outBottom = p.y > H + 80;
+
+    if (hitTank || hitWall || hitGround || outBottom) {
+      if (hitWall && wallMode.id === "open") {
+        didExplode = true;
+      } else if (hitGround && p.bouncesLeft > 0) {
+        p.bouncesLeft--;
+        p.y = terrainAt(p.x) - 1;
+        p.vy = -Math.abs(p.vy) * 0.6;
+        p.vx *= 0.8;
+        newProjectiles.push(p);
+      } else {
+        explode(clamp(p.x, 0, W - 1), clamp(p.y, 0, H - 1), p.weapon);
+        didExplode = true;
+      }
+    } else {
+      newProjectiles.push(p);
+    }
+  }
+
+  const wasActive = projectiles.length > 0;
+  projectiles = newProjectiles;
+
+  if (wasActive && projectiles.length === 0) {
+    const loser = tanks.find((tank) => tank.health <= 0);
+    if (loser) {
+      gameOver = true;
+      setToast(`${loser.ai ? "You win" : "CPU wins"} - press Next Round`);
+      if (loser.ai) SFX.win();
+    } else {
+      current = current === 0 ? 1 : 0;
+      wind = clamp(wind + rand(-0.018, 0.018), -0.075, 0.075);
+      if (tanks[current].ai) {
+        setToast("CPU lining up...");
+        setTimeout(cpuTurn, 850);
+      } else {
+        setToast(didExplode ? "Your shot." : "Missed! Your shot.");
+      }
+    }
+    syncUi();
   }
 
   for (const p of particles) {
@@ -404,14 +598,16 @@ function drawShotPath() {
 }
 
 function drawProjectile() {
-  if (!projectile) return;
-  ctx.shadowColor = "#ffe04f";
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = "#fff9f3";
-  ctx.beginPath();
-  ctx.arc(projectile.x, projectile.y, 5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.shadowBlur = 0;
+  for (let i = 0; i < projectiles.length; i++) {
+    const p = projectiles[i];
+    ctx.shadowColor = "#ffe04f";
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = "#fff9f3";
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.isFragment ? 3 : 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
 }
 
 function drawParticles() {
@@ -460,8 +656,9 @@ function drawWind() {
 }
 
 function drawAimPreview() {
-  if (current !== 0 || projectile || gameOver) return;
+  if (current !== 0 || projectiles.length > 0 || gameOver) return;
   const tank = tanks[0];
+  const weapon = WEAPONS[ui.weaponSelect.value];
   const v = barrelVector(tank);
   let x = tank.x + v.x * 24;
   let y = tank.y - 10 + v.y * 24;
@@ -473,7 +670,7 @@ function drawAimPreview() {
   ctx.shadowBlur = 8;
   for (let i = 0; i < 85; i += 1) {
     vx += wind;
-    vy += 0.115;
+    vy += weapon.gravity;
     x += vx;
     y += vy;
     if (i % 7 === 0) {
@@ -486,6 +683,52 @@ function drawAimPreview() {
   ctx.shadowBlur = 0;
 }
 
+function drawWalls() {
+  if (wallMode.id === "open") return;
+  const col = wallMode.color;
+
+  ctx.save();
+  ctx.globalAlpha = 0.45 + Math.sin(Date.now() * 0.004) * 0.15; // subtle pulse
+
+  // Left edge
+  const lg = ctx.createLinearGradient(0, 0, 14, 0);
+  lg.addColorStop(0, col);
+  lg.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = lg;
+  ctx.fillRect(0, 0, 14, H);
+
+  // Right edge
+  const rg = ctx.createLinearGradient(W, 0, W - 14, 0);
+  rg.addColorStop(0, col);
+  rg.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = rg;
+  ctx.fillRect(W - 14, 0, 14, H);
+
+  // Draw mode icons along the edges
+  ctx.globalAlpha = 0.7;
+  ctx.fillStyle = col;
+  ctx.font = "bold 14px monospace";
+  ctx.textAlign = "center";
+  const iconSpacing = 120;
+  for (let yp = 60; yp < H - 40; yp += iconSpacing) {
+    if (wallMode.id === "bounce") {
+      // Arrow bouncing off wall: ◁ on left, ▷ on right
+      ctx.fillText("◁", 10, yp);
+      ctx.fillText("▷", W - 10, yp);
+    } else if (wallMode.id === "wrap") {
+      // Portal-style arrows: → on left, → on right
+      ctx.fillText("⟳", 10, yp);
+      ctx.fillText("⟳", W - 10, yp);
+    } else if (wallMode.id === "solid") {
+      // Block symbol
+      ctx.fillText("▮", 10, yp);
+      ctx.fillText("▮", W - 10, yp);
+    }
+  }
+
+  ctx.restore();
+}
+
 function draw() {
   drawSky();
   drawWind();
@@ -495,6 +738,7 @@ function draw() {
   tanks.forEach(drawTank);
   drawProjectile();
   drawParticles();
+  drawWalls();
 }
 
 function loop() {
@@ -505,8 +749,9 @@ function loop() {
 
 ui.angle.addEventListener("input", syncUi);
 ui.power.addEventListener("input", syncUi);
+ui.weaponSelect.addEventListener("input", syncUi);
 ui.fire.addEventListener("click", fire);
-ui.newRound.addEventListener("click", resetAll);
+ui.newRound.addEventListener("click", () => newGame(true));
 window.addEventListener("keydown", (event) => {
   if (event.code === "Space") {
     event.preventDefault();

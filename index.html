@@ -23,6 +23,14 @@
           <strong id="windLabel">0</strong>
         </div>
         <div>
+          <span class="label">Weapon</span>
+          <strong id="hudWeaponLabel">Standard</strong>
+        </div>
+        <div>
+          <span class="label">Walls</span>
+          <strong id="wallLabel">Open</strong>
+        </div>
+        <div>
           <span class="label">Round</span>
           <strong id="roundLabel">1</strong>
         </div>
@@ -41,6 +49,16 @@
 
       <div class="control-grid">
         <label>
+          <span>Weapon</span>
+          <select id="weaponSelect">
+            <option value="standard">Standard</option>
+            <option value="heavy">Heavy</option>
+            <option value="dirt">Dirt Bomb</option>
+            <option value="bouncer">Bouncer</option>
+            <option value="cluster">Cluster</option>
+          </select>
+        </label>
+        <label>
           <span>Angle</span>
           <input id="angle" type="range" min="8" max="172" value="54">
           <output id="angleOut">54 deg</output>
@@ -51,7 +69,7 @@
           <output id="powerOut">62</output>
         </label>
         <button id="fire" type="button" class="fire">Fire</button>
-        <button id="newRound" type="button">New Terrain</button>
+        <button id="newRound" type="button">Next Round</button>
       </div>
 
       <div class="meter cpu">

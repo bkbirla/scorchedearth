@@ -169,7 +169,7 @@ label span {
 
 .control-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 110px 140px;
+  grid-template-columns: minmax(100px, 1.2fr) 1fr 1fr 90px 120px;
   gap: 12px;
   align-items: end;
 }
@@ -189,6 +189,22 @@ output {
 input[type="range"] {
   width: 100%;
   accent-color: var(--accent);
+}
+
+select {
+  width: 100%;
+  background: #170050;
+  color: var(--text);
+  border: 1px solid rgba(0, 240, 255, 0.4);
+  font: inherit;
+  font-weight: 800;
+  padding: 4px;
+  min-height: 1.2rem;
+  outline: none;
+  cursor: pointer;
+}
+select:focus {
+  border-color: var(--line);
 }
 
 button {
@@ -250,8 +266,9 @@ button:disabled {
 
   .hud > div {
     min-width: 0;
-    width: 33.333%;
-    padding: 8px;
+    width: 25%;
+    padding: 6px;
+    font-size: 0.9em;
   }
 }
 
