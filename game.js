@@ -142,6 +142,19 @@ const WEAPONS = {
   cluster:  { id: "cluster",  name: "Cluster",  radius: 30, damage: 30, gravity: 0.115, clusters: 3 },
 };
 
+const TAUNTS = [
+  "Is that all you got?",
+  "Too easy!",
+  "Boom, headshot!",
+  "Say hello to my little friend!",
+  "Better luck next time!",
+  "You're going down!",
+  "Right on target!",
+  "Bullseye!",
+  "That's gotta hurt!",
+  "Take that!"
+];
+
 let projectiles = [];
 let particles = [];
 let stars = [];
@@ -151,6 +164,7 @@ let round = 1;
 let messageTimer = 0;
 let gameOver = false;
 let shotPath = [];
+let roundTaunt = "";
 
 const WALL_MODES = [
   { id: "open",   label: "Open",   color: "rgba(0,0,0,0)" },
@@ -255,6 +269,7 @@ function fire() {
   if (gameOver || projectiles.length > 0 || tank.health <= 0) return;
 
   SFX.fire();
+  roundTaunt = "";
 
   const weaponId = tank.ai ? tank.weapon : ui.weaponSelect.value;
   const weapon = WEAPONS[weaponId];
@@ -291,7 +306,7 @@ function crater(cx, cy, radius, addsDirt = false) {
   }
 }
 
-function explode(x, y, weapon) {
+function explode(x, y, weapon, ownerIndex) {
   SFX.explode();
   crater(x, y, weapon.radius, weapon.addsDirt);
   
@@ -313,7 +328,13 @@ function explode(x, y, weapon) {
     const blastRadius = weapon.radius * 1.5;
     if (d < blastRadius) {
       const damage = Math.round((1 - d / blastRadius) * weapon.damage);
-      tank.health = clamp(tank.health - damage, 0, 100);
+      if (damage > 0) {
+        tank.health = clamp(tank.health - damage, 0, 100);
+        if (ownerIndex !== undefined && tanks[ownerIndex] !== tank) {
+          roundTaunt = TAUNTS[Math.floor(Math.random() * TAUNTS.length)];
+          console.log(`Taunt: ${roundTaunt}`);
+        }
+      }
     }
     settleTank(tank);
   }
@@ -423,7 +444,7 @@ function update() {
         p.vx *= 0.8;
         newProjectiles.push(p);
       } else {
-        explode(clamp(p.x, 0, W - 1), clamp(p.y, 0, H - 1), p.weapon);
+        explode(clamp(p.x, 0, W - 1), clamp(p.y, 0, H - 1), p.weapon, p.owner);
         didExplode = true;
       }
     } else {
@@ -436,18 +457,19 @@ function update() {
 
   if (wasActive && projectiles.length === 0) {
     const loser = tanks.find((tank) => tank.health <= 0);
+    const prefix = roundTaunt ? roundTaunt + " " : "";
     if (loser) {
       gameOver = true;
-      setToast(`${loser.ai ? "You win" : "CPU wins"} - press Next Round`);
+      setToast(prefix + `${loser.ai ? "You win" : "CPU wins"} - press Next Round`);
       if (loser.ai) SFX.win();
     } else {
       current = current === 0 ? 1 : 0;
       wind = clamp(wind + rand(-0.018, 0.018), -0.075, 0.075);
       if (tanks[current].ai) {
-        setToast("CPU lining up...");
+        setToast(prefix + "CPU lining up...");
         setTimeout(cpuTurn, 850);
       } else {
-        setToast(didExplode ? "Your shot." : "Missed! Your shot.");
+        setToast(prefix + (didExplode ? "Your shot." : "Missed! Your shot."));
       }
     }
     syncUi();
